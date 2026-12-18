@@ -1,0 +1,12 @@
+{
+  "cron_jobs": {
+    "arc": true,
+    "out": "tests/conformance/cron_jobs.out",
+    "src": "tests/conformance/cron_jobs.zan"
+  },
+  "hosting_lifecycle": {
+    "arc": true,
+    "out": "tests/conformance/hosting_lifecycle.out",
+    "src": "tests/conformance/hosting_lifecycle.zan"
+  }
+}
