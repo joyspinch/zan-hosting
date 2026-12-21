@@ -14,7 +14,7 @@ namespace Zan.Hosting;
 //     （适合靠 await 挂起等待的队列消费型任务），不要用它做忙等轮询。
 //   * ticks/errors/lastError/lastTickUs 是本服务的健康状态，宿主状态行与
 //     管理页直接读它。
-public class BackgroundService : IHostedService, IDisposable {
+public class BackgroundService : IDisposable {
     public string name = "";
     public long intervalMs = 1000;
     public long handle = 0;
@@ -57,7 +57,7 @@ public class BackgroundService : IHostedService, IDisposable {
     // 用它区分"还在跑"与"已经收摊"，不必自己看 stopped 字段。
     public bool StoppedCleanly() { return this.started && this.stopped; }
 
-    public async bool StartAsync(CancellationToken ct) {
+    public virtual async bool StartAsync(CancellationToken ct) {
         CancellationTokenSource runCts = null;
         Gate runGate = null;
         lock (this) {
@@ -76,7 +76,7 @@ public class BackgroundService : IHostedService, IDisposable {
         return true;
     }
 
-    public async bool StopAsync(CancellationToken ct) {
+    public virtual async bool StopAsync(CancellationToken ct) {
         if (!this.started) { return true; }
         CancellationTokenSource c = null;
         Gate g = null;

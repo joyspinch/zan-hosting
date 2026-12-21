@@ -6,7 +6,7 @@ using System.Threading;
 
 // Zan.Hosting 契约用例：启动顺序/逆序停止/失败记账/周期服务异常不杀循环/
 // 返回 false 自停/有界停止/DI 登记/状态快照。输出即金样。
-class Rec : IHostedService {
+class Rec : BackgroundService {
     public string id;
     public List<string> log;
     public bool failStart;
@@ -15,14 +15,14 @@ class Rec : IHostedService {
         this.log = log;
         this.failStart = false;
     }
-    public async bool StartAsync(CancellationToken ct) {
+    public override async bool StartAsync(CancellationToken ct) {
         this.log.Add("start:" + this.id);
         await Task.Yield();
         if (this.id == "text") { throw "start detail"; }
         if (this.id == "typed") { throw new IOException("start failed"); }
         return !this.failStart;
     }
-    public async bool StopAsync(CancellationToken ct) {
+    public override async bool StopAsync(CancellationToken ct) {
         this.log.Add("stop:" + this.id);
         await Task.Yield();
         if (this.id == "text") { throw "stop detail"; }
