@@ -30,7 +30,7 @@ public class AppHost : IDisposable {
     // false——宿主要的是"明确登记"，不在错误类型上静默跳过。
     public bool AddFrom(IServiceProvider sp, string serviceType) {
         if (sp == null || serviceType == null || serviceType.Length == 0) { return false; }
-        object o = sp.GetService(serviceType);
+        object? o = sp.GetService(serviceType);
         if (o == null) { return false; }
         if (!(o is BackgroundService)) { return false; }
         this.Add((BackgroundService)o);
