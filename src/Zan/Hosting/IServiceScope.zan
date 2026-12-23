@@ -1,0 +1,7 @@
+using System;
+
+namespace Zan.Hosting;
+
+public interface IServiceScope : IDisposable {
+    IServiceProvider GetServiceProvider();
+}

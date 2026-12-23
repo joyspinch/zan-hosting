@@ -121,7 +121,7 @@ if (!host.AddFrom(sp, "svc.outbox")) { Log.Warn("outbox service missing"); }
 ## 跨平台与依赖
 
 只依赖 `System`（`Console`/`Exception`/`Convert`/`Stopwatch`）、
-`System.Threading`（`CancellationToken`/`Gate`）与 `System.DependencyInjection`
+`System.Threading`（`CancellationToken`/`Gate`）与 `Zan.Hosting (IServiceProvider / ServiceCollection / ServiceProvider)`
 （仅为 `AddFrom` 的可选集成）；无平台分支，Windows / Linux / macOS / 嵌入式
 同一份代码。持久化 cron 另使用 `Zan.Jobs` 派发和 `Zan.Data` 的 ZanStore 兼容存储。
 

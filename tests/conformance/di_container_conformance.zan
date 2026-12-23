@@ -1,0 +1,225 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Interop;
+using System.Threading;
+using Zan.Hosting;
+
+namespace HostingDiConformance;
+
+class Counter {
+    public int id;
+    public Counter(int id) { this.id = id; }
+}
+
+class CounterGen {
+    public int seq = 1;
+    public Counter Next() {
+        Counter c = new Counter(this.seq);
+        this.seq = this.seq + 1;
+        return c;
+    }
+}
+
+class TrackedNativeResource : IDisposable {
+    public static int liveCount = 0;
+    public static int disposeCalls = 0;
+    private nint buffer;
+    private bool disposed;
+    public string tag;
+
+    public TrackedNativeResource(string tag) {
+        this.tag = tag;
+        this.buffer = NativeMemory.Alloc(32);
+        if (this.buffer != 0) {
+            Marshal.WriteInt32(this.buffer, 0, 12345678);
+        }
+        this.disposed = false;
+        TrackedNativeResource.liveCount = TrackedNativeResource.liveCount + 1;
+    }
+
+    public int ReadMagic() {
+        if (this.disposed || this.buffer == 0) { return -1; }
+        return Marshal.ReadInt32(this.buffer, 0);
+    }
+
+    public void Dispose() {
+        if (this.disposed) { return; }
+        this.disposed = true;
+        if (this.buffer != 0) {
+            NativeMemory.Free(this.buffer);
+            this.buffer = 0;
+        }
+        TrackedNativeResource.liveCount = TrackedNativeResource.liveCount - 1;
+        TrackedNativeResource.disposeCalls = TrackedNativeResource.disposeCalls + 1;
+    }
+}
+
+class Program {
+    static int failures = 0;
+    static ServiceProvider? sharedSp = null;
+    static Semaphore? doneSem = null;
+    static int factoryCalls = 0;
+    static object? r1 = null;
+    static object? r2 = null;
+
+    static void Check(bool cond, string msg) {
+        if (!cond) {
+            failures = failures + 1;
+            Console.WriteLine("FAIL: " + msg);
+        }
+    }
+
+    static void DiWorker1() {
+        if (sharedSp != null) { r1 = sharedSp.GetService("svc"); }
+        if (doneSem != null) { doneSem.Release(); }
+    }
+
+    static void DiWorker2() {
+        if (sharedSp != null) { r2 = sharedSp.GetService("svc"); }
+        if (doneSem != null) { doneSem.Release(); }
+    }
+
+    static void TestLifetimesAndScopes() {
+        ServiceCollection sc = new ServiceCollection();
+        CounterGen gen = new CounterGen();
+        sc.AddTransient("Counter.Transient", sp => gen.Next());
+        sc.AddScoped("Counter.Scoped", sp => gen.Next());
+        sc.AddSingletonInstance("Counter.Inst", new Counter(888));
+
+        ServiceProvider root1 = sc.BuildServiceProvider();
+        ServiceProvider root2 = sc.BuildServiceProvider();
+        int singBuilds = 0;
+        ServiceCollection scIso = new ServiceCollection();
+        scIso.AddSingleton("SingIso", sp => {
+            singBuilds = singBuilds + 1;
+            return new Counter(singBuilds);
+        });
+        ServiceProvider p1 = scIso.BuildServiceProvider();
+        ServiceProvider p2 = scIso.BuildServiceProvider();
+        object? i1a = p1.GetService("SingIso");
+        object? i1b = p1.GetService("SingIso");
+        object? i2a = p2.GetService("SingIso");
+        Check(i1a != null && i1a == i1b && i1a != i2a && singBuilds == 2, "multi-provider singleton isolation");
+        p1.Dispose();
+        p2.Dispose();
+
+        Counter? t1 = (Counter?)root1.GetService("Counter.Transient");
+        Counter? t2 = (Counter?)root1.GetService("Counter.Transient");
+        Counter? sInst = (Counter?)root1.GetService("Counter.Inst");
+        Check(t1 != null && t2 != null && t1.id == 1 && t2.id == 2 && sInst != null && sInst.id == 888, "transient & instance");
+
+        using (IServiceScope scope1 = root1.CreateScope()) {
+            IServiceProvider sp1 = scope1.GetServiceProvider();
+            Counter? a = (Counter?)sp1.GetService("Counter.Scoped");
+            Counter? b = (Counter?)sp1.GetService("Counter.Scoped");
+            Check(a != null && b != null && a.id == 3 && b.id == 3, "scoped same inside scope1");
+        }
+        using (IServiceScope scope2 = root1.CreateScope()) {
+            IServiceProvider sp2 = scope2.GetServiceProvider();
+            Counter? c = (Counter?)sp2.GetService("Counter.Scoped");
+            Check(c != null && c.id == 4, "scoped fresh in scope2");
+        }
+        root1.Dispose();
+        root2.Dispose();
+        Console.WriteLine("lifetimes_scopes=ok");
+    }
+
+    static void TestChainsCyclesAndUnwind() {
+        TrackedNativeResource.liveCount = 0;
+        TrackedNativeResource.disposeCalls = 0;
+
+        ServiceCollection sc = new ServiceCollection();
+        sc.AddSingleton("B", p => "b-val");
+        sc.AddSingleton("A", p => "a+" + (string)(p.GetService("B") ?? ""));
+        sc.AddSingleton("SingRes", p => new TrackedNativeResource("sing"));
+        sc.AddScoped("ScopedA", p => new TrackedNativeResource("sca"));
+        sc.AddScoped("ScopedB", p => new TrackedNativeResource("scb"));
+        sc.AddTransient("TransInner", p => new TrackedNativeResource("ti"));
+        string missingFile = Path.Combine(Path.GetTempPath(), "zan_di_missing_" + Guid.New());
+        sc.AddTransient("TransOuter", p => {
+            TrackedNativeResource? inner = (TrackedNativeResource?)p.GetService("TransInner");
+            if (inner != null) { inner.Dispose(); }
+            return File.ReadAllText(missingFile);
+        });
+        sc.AddSingleton("Ring1", p => p.GetService("Ring2") ?? "");
+        sc.AddSingleton("Ring2", p => p.GetService("Ring1") ?? "");
+        sc.AddSingleton("SelfS", p => p.GetService("SelfS") ?? "");
+        sc.AddScoped("ScopedSelf", p => p.GetService("ScopedSelf") ?? "");
+        sc.AddTransient("TransCyc1", p => p.GetService("TransCyc2") ?? "");
+        sc.AddTransient("TransCyc2", p => p.GetService("TransCyc1") ?? "");
+
+        using (ServiceProvider root = sc.BuildServiceProvider()) {
+            Check(((string)(root.GetService("A") ?? "")) == "a+b-val", "singleton dependency chain");
+            TrackedNativeResource? sing = (TrackedNativeResource?)root.GetService("SingRes");
+            Check(sing != null && sing.ReadMagic() == 12345678 && TrackedNativeResource.liveCount == 1, "singleton native res");
+
+            try {
+                using (IServiceScope scope = root.CreateScope()) {
+                    IServiceProvider ssp = scope.GetServiceProvider();
+                    object? sa = ssp.GetService("ScopedA");
+                    object? sb = ssp.GetService("ScopedB");
+                    Check(sa != null && sb != null && TrackedNativeResource.liveCount == 3, "two scoped slots live");
+                    throw new InvalidOperationException("unwind-scope");
+                }
+            } catch (InvalidOperationException) { }
+            Check(TrackedNativeResource.liveCount == 1, "scoped disposed on unwind");
+
+            bool transThrew = false;
+            try { root.GetService("TransOuter"); } catch (FileNotFoundException) { transThrew = true; }
+            Check(transThrew, "transient throw unwind");
+
+            int cycles = 0;
+            string[] cycKeys = new string[] { "Ring1", "SelfS", "ScopedSelf", "TransCyc1" };
+            for (int i = 0; i < cycKeys.Length; i = i + 1) {
+                try { root.GetService(cycKeys[i]); } catch (InvalidOperationException) { cycles = cycles + 1; }
+            }
+            Check(cycles == 4, "all 4 cycle kinds detected");
+
+            TrackedNativeResource? postOk = (TrackedNativeResource?)root.GetService("TransInner");
+            Check(postOk != null && postOk.ReadMagic() == 12345678, "healthy post-exception");
+            if (postOk != null) { postOk.Dispose(); }
+        }
+        Check(TrackedNativeResource.liveCount == 0 && TrackedNativeResource.disposeCalls == 5, "all 5 native resources freed");
+        Console.WriteLine("chains_cycles_unwind=ok");
+    }
+
+    static void TestConcurrentSingletonContention() {
+        int ok = 1;
+        for (int round = 0; round < 8; round = round + 1) {
+            factoryCalls = 0;
+            r1 = null;
+            r2 = null;
+            ServiceCollection sc = new ServiceCollection();
+            sc.AddSingleton("svc", p => {
+                factoryCalls = factoryCalls + 1;
+                Thread.Sleep(4);
+                return new Counter(77);
+            });
+            ServiceProvider sp = sc.BuildServiceProvider();
+            Semaphore sem = new Semaphore(0, 2);
+            sharedSp = sp;
+            doneSem = sem;
+            Thread.Start(Program.DiWorker1);
+            Thread.Start(Program.DiWorker2);
+            sem.WaitOne();
+            sem.WaitOne();
+            doneSem = null;
+            sem.Dispose();
+            if (factoryCalls != 1 || r1 == null || r1 != r2) { ok = 0; }
+            r1 = null;
+            r2 = null;
+            sharedSp = null;
+            sp.Dispose();
+        }
+        Check(ok == 1, "concurrent singleton contention");
+        Console.WriteLine("concurrent_singleton=ok");
+    }
+
+    public static void Main() {
+        TestLifetimesAndScopes();
+        TestChainsCyclesAndUnwind();
+        TestConcurrentSingletonContention();
+        Console.WriteLine("failures=" + Convert.ToString(failures));
+    }
+}

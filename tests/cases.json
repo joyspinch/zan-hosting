@@ -4,6 +4,11 @@
     "out": "tests/conformance/cron_jobs.out",
     "src": "tests/conformance/cron_jobs.zan"
   },
+  "di_container_conformance": {
+    "arc": true,
+    "out": "tests/conformance/di_container_conformance.out",
+    "src": "tests/conformance/di_container_conformance.zan"
+  },
   "hosting_lifecycle": {
     "arc": true,
     "out": "tests/conformance/hosting_lifecycle.out",

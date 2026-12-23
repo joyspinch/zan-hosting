@@ -1,0 +1,5 @@
+namespace Zan.Hosting;
+
+public interface IServiceScopeFactory {
+    IServiceScope CreateScope();
+}
