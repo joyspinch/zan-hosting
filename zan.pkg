@@ -7,6 +7,7 @@ license = "LicenseRef-Zan-MIT-Custom"
 capabilities = ["File"]
 
 [dependencies]
+Zan.Cube = { version = "^1.0.0", source = "github:joyspinch/zan-cube#main" }
 Zan.Data = { version = "^1.0.0", source = "github:joyspinch/zan-data#main" }
 Zan.Diagnostics = { version = "^1.0.0", source = "github:joyspinch/zan-diagnostics#main" }
 Zan.Jobs = { version = "^1.0.0", source = "github:joyspinch/zan-jobs#main" }
